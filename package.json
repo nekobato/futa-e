@@ -34,24 +34,24 @@
   "dependencies": {
     "@element-plus/icons-vue": "2.3.2",
     "electron-store": "12.0.0",
-    "element-plus": "2.14.8",
+    "element-plus": "2.14.9",
     "v-record-hotkey": "1.0.1",
     "vue": "3.5.46"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "@vitejs/plugin-vue": "6.0.11",
-    "electron": "45.4.1",
+    "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "jsdom": "31.0.1",
     "prettier": "3.10.1",
     "sass-embedded": "1.108.2",
     "typescript": "6.0.3",
-    "vite": "8.3.8",
+    "vite": "8.4.0",
     "vite-plugin-electron": "1.2.0",
     "vite-plugin-electron-renderer": "1.0.0",
     "vitepress": "^1.6.4",
-    "vitest": "5.1.1",
+    "vitest": "5.1.2",
     "vue-tsc": "3.3.14"
   }
 }
