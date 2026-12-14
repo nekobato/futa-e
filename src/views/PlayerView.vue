@@ -296,9 +296,18 @@ const moveToNextItem = (afterFailure: boolean) => {
   }
 
   if (!effectiveActivePlaylistConfig.value.loop) {
-    enterSafeMode(
-      afterFailure ? '再生可能な項目がありません。' : '再生が完了しました。'
-    )
+    if (afterFailure) {
+      let pointer = orderPointer.value - 1
+      while (
+        pointer >= 0 &&
+        !workingFallbackIndices.has(playbackOrder.value[pointer])
+      ) {
+        pointer--
+      }
+      selectPointer(pointer < 0 ? null : pointer, true)
+    } else {
+      enterSafeMode('再生が完了しました。')
+    }
     return
   }
 

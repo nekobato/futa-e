@@ -135,25 +135,58 @@ describe('player loading and fallback', () => {
     ])
   })
 
-  it('keeps a working fallback visible when nothing else can be played', async () => {
-    const player = await mountPlayer(
-      [image('bad', { fallbackSrc: 'working' }), image('also-bad')],
-      true
-    )
+  it.each([false, true])(
+    'keeps a working fallback visible when candidates fail (loop=%s)',
+    async (loop) => {
+      const player = await mountPlayer(
+        [image('bad', { fallbackSrc: 'working' }), image('also-bad')],
+        loop
+      )
+      await player.emit('error')
+      await player.emit('load')
+      await player.advance(2000)
+      expect(player.media()?.getAttribute('src')).toContain('also-bad')
+      await player.emit('error')
+      expect(player.media()?.getAttribute('src')).toBe(
+        'futae-media://asset/working'
+      )
+      await player.emit('load')
+      await player.advance(4000)
+      expect(player.media()?.getAttribute('src')).toBe(
+        'futae-media://asset/working'
+      )
+      expect(player.container.textContent).not.toContain('セーフモード')
+    }
+  )
+
+  it('preserves normal non-loop completion', async () => {
+    const player = await mountPlayer([image('one'), image('two')])
+    await player.emit('load')
+    await player.advance(2000)
+    expect(player.media()?.getAttribute('src')).toContain('two.png')
+    await player.emit('load')
+    await player.advance(2000)
+    expect(player.media()).toBeNull()
+    expect(player.container.textContent).toContain('再生が完了しました。')
+  })
+
+  it('does not keep retrying a previously loaded fallback if it now fails', async () => {
+    const player = await mountPlayer([
+      image('first', { fallbackSrc: 'working' }),
+      image('second')
+    ])
     await player.emit('error')
     await player.emit('load')
     await player.advance(2000)
-    expect(player.media()?.getAttribute('src')).toContain('also-bad')
     await player.emit('error')
     expect(player.media()?.getAttribute('src')).toBe(
       'futae-media://asset/working'
     )
-    await player.emit('load')
-    await player.advance(4000)
-    expect(player.media()?.getAttribute('src')).toBe(
-      'futae-media://asset/working'
+    await player.emit('error')
+    expect(player.media()).toBeNull()
+    expect(player.container.textContent).toContain(
+      '再生可能な項目がありません。'
     )
-    expect(player.container.textContent).not.toContain('セーフモード')
   })
 
   it('does not advance before readiness and uses Safe Mode only when all eligible items fail', async () => {
