@@ -17,6 +17,15 @@
       <div class="control-pagebar-actions">
         <ElButton
           class="control-pagebar-button"
+          size="small"
+          type="info"
+          plain
+          @click="showPlaybackHistory = true"
+        >
+          再生ログ
+        </ElButton>
+        <ElButton
+          class="control-pagebar-button"
           :icon="VideoPlay"
           size="small"
           type="primary"
@@ -37,6 +46,8 @@
         </ElButton>
       </div>
     </header>
+
+    <PlaybackHistoryDialog v-model="showPlaybackHistory" />
 
     <main
       v-if="isTutorialVisible"
@@ -167,6 +178,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ArrowLeft, QuestionFilled, VideoPlay } from '@element-plus/icons-vue'
+import PlaybackHistoryDialog from '../components/control/PlaybackHistoryDialog.vue'
 import DisplaySettingsPanel from '../components/control/DisplaySettingsPanel.vue'
 import KioskShortcutSettingsPanel from '../components/control/KioskShortcutSettingsPanel.vue'
 import PlaylistWorkbenchSection from '../components/control/PlaylistWorkbenchSection.vue'
@@ -209,6 +221,7 @@ const {
 } = useControlView()
 
 const isTutorialVisible = ref(false)
+const showPlaybackHistory = ref(false)
 
 /** Shows the lightweight usage tutorial in place of the settings screen. */
 const showTutorial = () => {

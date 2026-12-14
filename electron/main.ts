@@ -22,7 +22,17 @@ import type {
   PlayerStatus
 } from '../src/shared/types'
 import { coerceConfig, createDefaultConfig } from '../src/shared/defaults'
-import { filterPlaybackDisplays } from '../src/shared/player-config'
+import {
+  filterPlaybackDisplays,
+  getActivePlaylist,
+  getEffectiveDisplayConfig
+} from '../src/shared/player-config'
+import { parsePlaybackReport } from '../src/shared/playback-history'
+import {
+  flushPlaybackHistory,
+  listPlaybackHistory,
+  recordPlaybackHistory
+} from './playback-history'
 import { dialogExtensionsForKind } from '../src/shared/picked-assets'
 import {
   getConfigDiagnostics,
@@ -838,6 +848,7 @@ app.on('activate', () => {
 })
 
 app.on('will-quit', () => {
+  flushPlaybackHistory()
   playerModeActive = false
   kioskExitShortcutController.deactivate()
   if (displayChangeTimer) {
@@ -881,6 +892,55 @@ ipcMain.handle('player:status', async () => getStatus())
 
 ipcMain.on('player:heartbeat', (event) => {
   heartbeatMap.set(event.sender.id, Date.now())
+})
+
+ipcMain.handle('playback-history:list', (event) => {
+  if (
+    event.sender !== controlWindow?.webContents ||
+    event.senderFrame !== event.sender.mainFrame ||
+    event.senderFrame?.url !== getRendererUrl('control')
+  ) {
+    throw new Error('Playback history is only available in the control window.')
+  }
+  return listPlaybackHistory()
+})
+
+ipcMain.on('playback-history:report', (event, payload: unknown) => {
+  if (event.senderFrame !== event.sender.mainFrame) return
+  const displayId = [...playerWindows.entries()].find(
+    ([, win]) => !win.isDestroyed() && win.webContents === event.sender
+  )?.[0]
+  const report = parsePlaybackReport(payload)
+  if (
+    displayId === undefined ||
+    !report ||
+    event.senderFrame?.url !== getRendererUrl('player', { displayId })
+  )
+    return
+
+  const playlist = getActivePlaylist({
+    activePlaylistId: playbackConfig.activePlaylistId,
+    playlists: getEffectiveDisplayConfig(playbackConfig, displayId).playlists
+  })
+  const item = playlist.items[report.position]
+  if (playlist.id !== report.playlistId || item?.id !== report.itemId) return
+
+  try {
+    recordPlaybackHistory({
+      ...report,
+      date: new Date().toISOString(),
+      displayId,
+      displayName:
+        listDisplays().find((display) => display.id === displayId)?.label ??
+        displayId,
+      playlistName: playlist.name,
+      itemName: getLocalAssetRegistry().get(item.src)?.name,
+      type: item.type
+    })
+  } catch {
+    // A full or inaccessible history file must never interrupt the kiosk.
+    console.warn('Unable to save playback history.')
+  }
 })
 
 ipcMain.handle('system:get-launch-at-login', async () =>
