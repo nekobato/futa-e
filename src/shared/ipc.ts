@@ -1,3 +1,4 @@
+import type { PlaybackHistoryEntry, PlaybackReport } from './playback-history'
 import type {
   DisplayInfo,
   PickedAsset,
@@ -46,6 +47,10 @@ export type FutaeApi = {
     stop: () => Promise<PlayerStatus>
     status: () => Promise<PlayerStatus>
     heartbeat: () => void
+  }
+  playbackHistory: {
+    list: () => Promise<PlaybackHistoryEntry[]>
+    report: (entry: PlaybackReport) => void
   }
   system: {
     getLaunchAtLogin: () => Promise<LaunchAtLoginSettings>

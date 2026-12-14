@@ -112,7 +112,7 @@
                   {{ itemSourceLabel(entry.item) }}
                 </span>
                 <span
-                  v-if="entry.item.type === 'web' && entry.item.fallbackSrc"
+                  v-if="entry.item.fallbackSrc"
                   class="fallback-strip"
                   :title="itemStateLabel(entry.item)"
                 >
@@ -320,29 +320,12 @@
           />
         </div>
 
-        <div
-          v-if="allowFallback && draftType === 'web'"
-          class="field-inline field-inline-toggle"
-        >
+        <div v-if="allowFallback" class="field-inline">
           <div class="field-copy">
-            <label :for="draftFallbackEnabledId">待機・失敗時の表示</label>
+            <strong>フォールバック画像（推奨）</strong>
             <p class="surface-note">
-              Web の読込待機中または失敗時だけ、代わりの画像を表示します。
+              素材を読み込めなかったときに表示します。未設定の場合は次の項目に進みます。
             </p>
-          </div>
-          <ElCheckbox
-            :id="draftFallbackEnabledId"
-            :model-value="draftFallbackEnabled"
-            @update:model-value="handleDraftFallbackToggle($event === true)"
-          />
-        </div>
-
-        <div
-          v-if="allowFallback && draftType === 'web' && draftFallbackEnabled"
-          class="field-inline"
-        >
-          <div class="field-copy">
-            <strong>フォールバック画像</strong>
             <p class="surface-note">{{ draftFallbackLabel }}</p>
           </div>
 
@@ -474,7 +457,6 @@ const api = getFutaeApi()
 
 const urlInputId = createId()
 const urlDurationInputId = createId()
-const draftFallbackEnabledId = createId()
 const draftMuteInputId = createId()
 const typeLabelId = createId()
 const typeSegmentedId = createId()
@@ -495,7 +477,6 @@ const urlDuration = ref<number | null>(null)
 const draftAssets = ref<PickedAsset[]>([])
 const draftFallback = ref<string | null>(null)
 const draftFallbackName = ref<string | null>(null)
-const draftFallbackEnabled = ref(false)
 const draftMute = ref(false)
 const dialogMode = ref<ItemDialogMode>('add')
 const editingItemIndex = ref<number | null>(null)
@@ -737,7 +718,6 @@ const openEditDialog = (index: number) => {
   urlDuration.value = item.durationSec ?? null
   draftFallback.value = item.fallbackSrc ?? null
   draftFallbackName.value = item.fallbackName ?? null
-  draftFallbackEnabled.value = Boolean(item.fallbackSrc)
   draftMute.value = item.mute ?? false
 
   if (item.type === 'web') {
@@ -811,6 +791,8 @@ const buildItem = (asset: PickedAsset): PlaylistItem => ({
   src: asset.id,
   sourceName: asset.name,
   ...buildPlaybackFields(asset.type),
+  fallbackSrc: draftFallback.value ?? undefined,
+  fallbackName: draftFallbackName.value ?? undefined,
   mute: asset.type === 'video' ? draftMute.value : false
 })
 
@@ -822,7 +804,6 @@ const resetDraft = () => {
   draftAssets.value = []
   draftFallback.value = null
   draftFallbackName.value = null
-  draftFallbackEnabled.value = false
   draftMute.value = false
   dialogMode.value = 'add'
   editingItemIndex.value = null
@@ -901,14 +882,6 @@ const clearDraftFiles = () => {
   draftAssets.value = []
 }
 
-const handleDraftFallbackToggle = (enabled: boolean) => {
-  draftFallbackEnabled.value = enabled
-  if (!enabled) {
-    draftFallback.value = null
-    draftFallbackName.value = null
-  }
-}
-
 const pickDraftFallback = async () => {
   const assets = await api.assets.pickFiles({ kind: 'image' })
   const asset = assets[0]
@@ -916,7 +889,6 @@ const pickDraftFallback = async () => {
     return
   }
 
-  draftFallbackEnabled.value = true
   draftFallback.value = asset.id
   draftFallbackName.value = asset.name
 }
@@ -950,14 +922,8 @@ const addDraft = (): boolean => {
         type: draftType.value,
         src: trimmed,
         ...buildPlaybackFields(draftType.value),
-        fallbackSrc:
-          draftType.value === 'web' && draftFallbackEnabled.value
-            ? (draftFallback.value ?? undefined)
-            : undefined,
-        fallbackName:
-          draftType.value === 'web' && draftFallbackEnabled.value
-            ? (draftFallbackName.value ?? undefined)
-            : undefined,
+        fallbackSrc: draftFallback.value ?? undefined,
+        fallbackName: draftFallbackName.value ?? undefined,
         mute: draftType.value === 'video' ? draftMute.value : false
       }
     ])
@@ -998,14 +964,8 @@ const editDraft = (): boolean => {
               src: asset.id,
               sourceName: asset.name,
               ...buildPlaybackFields(draftType.value),
-              fallbackSrc:
-                draftType.value === 'web' && draftFallbackEnabled.value
-                  ? (draftFallback.value ?? undefined)
-                  : undefined,
-              fallbackName:
-                draftType.value === 'web' && draftFallbackEnabled.value
-                  ? (draftFallbackName.value ?? undefined)
-                  : undefined,
+              fallbackSrc: draftFallback.value ?? undefined,
+              fallbackName: draftFallbackName.value ?? undefined,
               mute: draftType.value === 'video' ? draftMute.value : false
             }
           : item
@@ -1031,14 +991,8 @@ const editDraft = (): boolean => {
             src: trimmed,
             sourceName: undefined,
             ...buildPlaybackFields(draftType.value),
-            fallbackSrc:
-              draftType.value === 'web' && draftFallbackEnabled.value
-                ? (draftFallback.value ?? undefined)
-                : undefined,
-            fallbackName:
-              draftType.value === 'web' && draftFallbackEnabled.value
-                ? (draftFallbackName.value ?? undefined)
-                : undefined,
+            fallbackSrc: draftFallback.value ?? undefined,
+            fallbackName: draftFallbackName.value ?? undefined,
             mute: draftType.value === 'video' ? draftMute.value : false
           }
         : item
@@ -1073,7 +1027,7 @@ const itemSourceLabel = (item: PlaylistItem) =>
 const itemStateLabel = (item: PlaylistItem) => {
   const labels = [
     item.type === 'video' && item.mute ? 'ミュート' : null,
-    item.type === 'web' && item.fallbackSrc
+    item.fallbackSrc
       ? `フォールバック: ${fallbackLabel(item.fallbackSrc, item.fallbackName)}`
       : null
   ].filter((label): label is string => Boolean(label))

@@ -29,6 +29,10 @@ const createPreloadApi = (): FutaeApi => ({
     status: async () => ({ running: false, displayCount: 0 }),
     heartbeat: () => undefined
   },
+  playbackHistory: {
+    list: async () => [],
+    report: () => undefined
+  },
   system: {
     getLaunchAtLogin: async () => ({ supported: true, enabled: false }),
     setLaunchAtLogin: async (enabled) => ({ supported: true, enabled }),

@@ -44,29 +44,19 @@ playlist item は少なくとも次の情報を持つ。
 - `mute` は item 単位の ON/OFF のみを持つ
 - 音量値そのものは OS または PC 側に任せる
 
-## Web の扱い
+## Web と素材の読み込み
 
-- `web` の `src` は有効な absolute `https:` URL に限定する
-- 入力時の検証を通らない URL は保存しない
-- 保存済み設定に非 HTTPS の Web URL が残っている場合は `iframe` へ読み込まず、fallback 表示へ切り替える
-- `web` には `webTimeoutSec` を適用する
-- item が切り替わる前に指定時間へ到達し、表示準備が整っていない場合は fallback 表示へ切り替える
-- fallback 表示中も playlist の時間は進める
-- `fallbackSrc` がない場合は Safe Mode 用の既定画像を使う
-- 表示対象の内容、信頼性、権限要求、運用上の適合性は、URL を登録するユーザーが判断する
-
-## media error の扱い
-
-- 画像と動画の検出可能なエラーは、該当 item を即座に skip する
-- 画像と動画は自動再試行しない
-- Web は読込 timeout 時に fallback を表示し、item 自体は skip しない
-- Web の HTTP エラーや埋め込み拒否は確実に検出できない
-- playlist の全 item が画像または動画で、すべて再生不能になった場合は Safe Mode に入る
+- `web` は有効な絶対 `https:` URL に限定する。保存済み設定に非 HTTPS の URL があれば iframe へ読み込まず、失敗として扱う
+- 最初の描画準備は `webTimeoutSec`（Web）または15秒（画像・動画、代替画像）まで待つ。表示時間は読み込みイベントを受けてから計測する
+- エラー・タイムアウト時は `fallbackSrc` があれば画像を表示する。未指定、または代替画像も失敗した場合は次の候補へ進む
+- 代替画像の準備ができたら、続きがある場合は指定秒数または既定秒数で切り替える。続きがなければ代替画像を維持する
+- Web の読み込みイベントは正常なページ描画の証拠ではない。HTTP エラーや埋め込み拒否、表示内容の正しさは確実に検出できない
+- 操作画面の再生ログは素材と代替画像の検出結果を別々に、画面・Playlist・項目ごとの最終日時と回数でローカル保存する。成功・失敗各150集計まで
 
 ## Safe Mode
 
 - playlist が空の場合は Safe Mode に入る
-- 検出可能な画像・動画エラーにより全 item が再生不能になった場合は Safe Mode に入る
+- 継続できる項目も、表示できる代替画像もない場合は Safe Mode に入る
 - `loop = false` の playlist が最後まで完了した場合は Safe Mode に入る
 - Safe Mode は「最低限、何かが表示されている状態」を守るための最後の砦とする
 - Watchdogはrendererの無応答、renderer processの停止、15秒以上のheartbeat停止を検出し、対象windowをreloadする
@@ -174,7 +164,7 @@ type DisplayConfig = {
 - リモートの `image`、`video`、`web` は URL をそのまま Chromium に渡す
 - アプリ独自の download、永続cache、Content-Type検証、hash管理、容量管理、重複排除、削除処理は持たない
 - 通常の表示高速化には、Electronのdefault sessionで有効なChromium標準HTTP cacheだけを使用する
-- networkから取得できない画像・動画はmedia errorとして扱い、次のitemまたはSafe Modeへ移る
+- networkから取得できない画像・動画はmedia errorとして扱い、代替画像または次のitemへ移る
 - Webを指定時間内に読み込めない場合はfallback表示へ切り替える
 - offline再生は保証しない
 

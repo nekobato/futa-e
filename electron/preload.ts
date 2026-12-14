@@ -39,6 +39,10 @@ const api: FutaeApi = {
     status: () => ipcRenderer.invoke('player:status'),
     heartbeat: () => ipcRenderer.send('player:heartbeat')
   },
+  playbackHistory: {
+    list: () => ipcRenderer.invoke('playback-history:list'),
+    report: (entry) => ipcRenderer.send('playback-history:report', entry)
+  },
   system: {
     getLaunchAtLogin: () => ipcRenderer.invoke('system:get-launch-at-login'),
     setLaunchAtLogin: (enabled) =>

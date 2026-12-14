@@ -1,29 +1,36 @@
 <template>
   <div class="player-stage">
     <div
-      class="player-media"
       v-if="!missingDisplayTarget && displayEnabled && !safeMode"
+      :key="attempt"
+      class="player-media"
     >
       <img
-        v-if="currentItem?.type === 'image'"
-        :src="currentSource"
-        :alt="currentItemAlt"
+        v-if="stage === 'fallback' || currentItem?.type === 'image'"
+        :data-attempt="attempt"
+        :src="stage === 'fallback' ? fallbackSource : currentSource"
+        :alt="stage === 'fallback' ? '代替画像' : currentItemAlt"
+        @load="onLoaded"
         @error="onMediaError"
       />
       <video
         v-else-if="currentItem?.type === 'video'"
+        :data-attempt="attempt"
         :src="currentSource"
-        :muted="currentItem?.mute ?? false"
+        :muted="currentItem.mute ?? false"
         :loop="currentItemHeldForever"
         autoplay
         playsinline
+        @loadeddata="onLoaded"
         @ended="onVideoEnded"
         @error="onMediaError"
       />
       <iframe
         v-else-if="currentItem?.type === 'web' && currentSource"
+        :data-attempt="attempt"
         :src="currentSource"
-        @load="onWebLoaded"
+        @load="onLoaded"
+        @error="onMediaError"
       ></iframe>
     </div>
 
@@ -51,14 +58,6 @@
       </div>
     </div>
 
-    <div v-else-if="showWebFallback" class="player-overlay">
-      <div>
-        <img :src="fallbackSource" alt="フォールバック表示" />
-        <h2>Web フォールバック</h2>
-        <p>{{ webFallbackMessage }}</p>
-      </div>
-    </div>
-
     <div class="player-cursor-shield" aria-hidden="true"></div>
   </div>
 </template>
@@ -83,6 +82,7 @@ import {
   isBundledMediaSource,
   SAFE_MODE_MEDIA_SOURCE
 } from '../shared/local-assets'
+import type { PlaybackResult } from '../shared/playback-history'
 import type { DisplayInfo, PlayerConfig, PlaylistItem } from '../shared/types'
 import {
   isAllowedWebUrl,
@@ -97,22 +97,26 @@ const config = ref<PlayerConfig>(createDefaultConfig())
 const detectedDisplays = ref<DisplayInfo[]>([])
 const currentIndex = ref(0)
 const safeModeMessage = ref('')
-const webState = ref<'loading' | 'ready' | 'failed'>('ready')
+const stage = ref<'source' | 'fallback'>('source')
+const attempt = ref(0)
+let loaded = false
+const MEDIA_LOAD_TIMEOUT_MS = 15_000
 const playbackOrder = ref<number[]>([])
 const orderPointer = ref(0)
 
 const failedIndices = new Set<number>()
+const workingFallbackIndices = new Set<number>()
 
 let playbackTimer: number | null = null
-let webTimer: number | null = null
+let loadTimer: number | null = null
 let heartbeatTimer: number | null = null
 let removeConfigListener: (() => void) | null = null
 let removeDisplayListener: (() => void) | null = null
 
-const safeModeUrl = new URL(
-  SAFE_MODE_MEDIA_SOURCE,
-  window.location.origin
-).toString()
+// Resolve relative to index.html for packaged file:// windows as well as dev.
+const bundledSource = (src: string) =>
+  new URL(src.replace(/^\//, ''), window.location.href).toString()
+const safeModeUrl = bundledSource(SAFE_MODE_MEDIA_SOURCE)
 
 const effectiveDisplay = computed(() =>
   getEffectiveDisplayConfig(config.value, displayId)
@@ -149,26 +153,13 @@ const currentItemAlt = computed(() =>
     : 'プレイリスト項目'
 )
 const safeMode = computed(() => Boolean(safeModeMessage.value))
-const showWebFallback = computed(
-  () => currentItem.value?.type === 'web' && webState.value === 'failed'
-)
-const invalidCurrentWebUrl = computed(
-  () =>
-    currentItem.value?.type === 'web' && !isAllowedWebUrl(currentItem.value.src)
-)
-const webFallbackMessage = computed(() =>
-  invalidCurrentWebUrl.value
-    ? 'Web URL が HTTPS ではないため、フォールバックへ切り替えました。'
-    : 'Web コンテンツの読込がタイムアウトしたため、フォールバックへ切り替えました。'
-)
-
 const resolveSource = (src: string): string => {
   if (!src) {
     return ''
   }
 
   if (isBundledMediaSource(src)) {
-    return new URL(src, window.location.origin).toString()
+    return bundledSource(src)
   }
 
   return isDirectMediaUrl(src) ? src : api.assets.toUrl(src)
@@ -186,89 +177,75 @@ const currentSource = computed(() => {
 
   return resolveSource(item.src)
 })
-const fallbackSource = computed(() => {
-  if (!currentItem.value?.fallbackSrc) {
-    return safeModeUrl
-  }
-  return resolveSource(currentItem.value.fallbackSrc)
-})
+const fallbackSource = computed(() =>
+  resolveSource(currentItem.value?.fallbackSrc ?? '')
+)
 
-const clearPlaybackTimer = () => {
-  if (playbackTimer) {
-    window.clearTimeout(playbackTimer)
-    playbackTimer = null
-  }
-}
-
-const clearWebTimer = () => {
-  if (webTimer) {
-    window.clearTimeout(webTimer)
-    webTimer = null
-  }
+const clearTimers = () => {
+  if (playbackTimer !== null) window.clearTimeout(playbackTimer)
+  if (loadTimer !== null) window.clearTimeout(loadTimer)
+  playbackTimer = null
+  loadTimer = null
 }
 
 const enterSafeMode = (message: string) => {
+  clearTimers()
   safeModeMessage.value = message
-  clearPlaybackTimer()
-  clearWebTimer()
+  attempt.value++
 }
 
 const scheduleNext = (delayMs: number) => {
-  clearPlaybackTimer()
+  const scheduledAttempt = attempt.value
   playbackTimer = window.setTimeout(() => {
-    stepNext()
+    if (attempt.value === scheduledAttempt) moveToNextItem(false)
   }, delayMs)
 }
 
-const startWebTimeout = () => {
-  webState.value = 'loading'
-  clearWebTimer()
-  webTimer = window.setTimeout(() => {
-    if (webState.value !== 'ready') {
-      webState.value = 'failed'
-    }
-  }, effectiveActivePlaylistConfig.value.webTimeoutSec * 1000)
+const report = (result: PlaybackResult) => {
+  const item = currentItem.value
+  if (!item) return
+  api.playbackHistory.report({
+    playlistId: effectiveActivePlaylistConfig.value.id,
+    itemId: item.id,
+    position: currentIndex.value,
+    stage: stage.value,
+    result
+  })
+}
+
+const startAttempt = (nextStage: 'source' | 'fallback', timeoutMs: number) => {
+  clearTimers()
+  stage.value = nextStage
+  loaded = false
+  const currentAttempt = ++attempt.value
+  loadTimer = window.setTimeout(() => {
+    if (attempt.value === currentAttempt && !loaded) failAttempt('timeout')
+  }, timeoutMs)
 }
 
 const startPlaybackForItem = (item: PlaylistItem | null) => {
-  clearPlaybackTimer()
-  clearWebTimer()
-
-  if (missingDisplayTarget.value) {
-    safeModeMessage.value = ''
-    webState.value = 'ready'
-    return
-  }
-
-  if (!displayEnabled.value) {
-    safeModeMessage.value = ''
-    return
-  }
-
   if (!item) {
     enterSafeMode('プレイリストが空です。')
     return
   }
 
   safeModeMessage.value = ''
-  const shouldLoadWeb = item.type === 'web' && isAllowedWebUrl(item.src)
-  webState.value = item.type === 'web' && !shouldLoadWeb ? 'failed' : 'ready'
-
-  if (shouldLoadWeb) {
-    startWebTimeout()
-  }
-
-  const advancePolicy = resolveItemAdvancePolicy(
-    item,
-    effectiveActivePlaylistConfig.value.defaultDurationSec
+  startAttempt(
+    'source',
+    item.type === 'web'
+      ? effectiveActivePlaylistConfig.value.webTimeoutSec * 1000
+      : MEDIA_LOAD_TIMEOUT_MS
   )
 
-  if (advancePolicy.type === 'timer') {
-    scheduleNext(advancePolicy.delayMs)
+  if (item.type === 'web' && !isAllowedWebUrl(item.src)) {
+    const currentAttempt = attempt.value
+    queueMicrotask(() => {
+      if (attempt.value === currentAttempt) failAttempt('invalid-url')
+    })
   }
 }
 
-const selectPointer = (pointer: number | null) => {
+const selectPointer = (pointer: number | null, useWorkingFallback = false) => {
   if (pointer === null) {
     enterSafeMode('再生可能な項目がありません。')
     return
@@ -276,26 +253,21 @@ const selectPointer = (pointer: number | null) => {
 
   orderPointer.value = pointer
   currentIndex.value = playbackOrder.value[pointer] ?? 0
+  if (useWorkingFallback && workingFallbackIndices.has(currentIndex.value)) {
+    startAttempt('fallback', MEDIA_LOAD_TIMEOUT_MS)
+    return
+  }
   startPlaybackForItem(currentItem.value)
 }
 
 const resetPlayback = () => {
-  clearPlaybackTimer()
-  clearWebTimer()
+  clearTimers()
+  attempt.value++
   failedIndices.clear()
+  workingFallbackIndices.clear()
+  safeModeMessage.value = ''
 
-  if (missingDisplayTarget.value) {
-    safeModeMessage.value = ''
-    webState.value = 'ready'
-    return
-  }
-
-  if (!displayEnabled.value) {
-    safeModeMessage.value = ''
-    webState.value = 'ready'
-    return
-  }
-
+  if (!displayEnabled.value || missingDisplayTarget.value) return
   if (activePlaylist.value.length === 0) {
     enterSafeMode('プレイリストが空です。')
     return
@@ -308,66 +280,99 @@ const resetPlayback = () => {
   selectPointer(firstPlayablePointer(playbackOrder.value, failedIndices))
 }
 
-const moveToNextItem = (preserveFailures = false) => {
+const nextPointer = () =>
+  nextPlayablePointer(playbackOrder.value, orderPointer.value, failedIndices)
+
+const moveToNextItem = (afterFailure: boolean) => {
   if (!displayEnabled.value) {
-    clearPlaybackTimer()
-    clearWebTimer()
+    clearTimers()
     return
   }
 
-  if (!preserveFailures) {
-    failedIndices.clear()
-  }
-
-  const nextPointer = nextPlayablePointer(
-    playbackOrder.value,
-    orderPointer.value,
-    failedIndices
-  )
-  if (nextPointer !== null) {
-    selectPointer(nextPointer)
+  const following = nextPointer()
+  if (following !== null) {
+    selectPointer(following, afterFailure)
     return
   }
 
   if (!effectiveActivePlaylistConfig.value.loop) {
     enterSafeMode(
-      preserveFailures ? '再生可能な項目がありません。' : '再生が完了しました。'
+      afterFailure ? '再生可能な項目がありません。' : '再生が完了しました。'
     )
     return
   }
 
+  // Keep exclusions while skipping bad entries; retry them on a later good cycle.
+  if (!afterFailure) {
+    failedIndices.clear()
+    workingFallbackIndices.clear()
+  }
   playbackOrder.value = createPlaybackOrder(
     activePlaylist.value.length,
     effectiveActivePlaylistConfig.value.shuffle
   )
-  selectPointer(firstPlayablePointer(playbackOrder.value, failedIndices))
+  selectPointer(
+    firstPlayablePointer(playbackOrder.value, failedIndices),
+    afterFailure
+  )
 }
 
-const stepNext = () => {
-  moveToNextItem(false)
-}
-
-const onVideoEnded = () => {
-  if (currentItemHeldForever.value) {
+const failAttempt = (result: Exclude<PlaybackResult, 'loaded'>) => {
+  report(result)
+  if (stage.value === 'source' && fallbackSource.value) {
+    startAttempt('fallback', MEDIA_LOAD_TIMEOUT_MS)
     return
   }
 
-  stepNext()
-}
-
-const onMediaError = () => {
   failedIndices.add(currentIndex.value)
-
-  if (failedIndices.size >= activePlaylist.value.length) {
-    enterSafeMode('再生可能な項目がありません。')
-    return
-  }
-
+  workingFallbackIndices.delete(currentIndex.value)
   moveToNextItem(true)
 }
 
-const onWebLoaded = () => {
-  webState.value = 'ready'
+const isCurrentMedia = (event: Event): boolean =>
+  !safeMode.value &&
+  displayEnabled.value &&
+  (event.currentTarget as HTMLElement | null)?.dataset.attempt ===
+    String(attempt.value)
+
+const onLoaded = (event: Event) => {
+  const item = currentItem.value
+  if (!item || loaded || !isCurrentMedia(event)) return
+
+  clearTimers()
+  loaded = true
+  report('loaded')
+  const playlist = effectiveActivePlaylistConfig.value
+  if (stage.value === 'fallback') {
+    // Keep a working substitute on screen if nothing else can be tried.
+    failedIndices.delete(currentIndex.value)
+    workingFallbackIndices.add(currentIndex.value)
+    const excluded = new Set([...failedIndices, currentIndex.value])
+    const canContinue =
+      nextPointer() !== null ||
+      (playlist.loop &&
+        firstPlayablePointer(playbackOrder.value, excluded) !== null)
+    if (canContinue) {
+      const delay =
+        item.playbackMode === 'duration' && item.durationSec !== undefined
+          ? item.durationSec
+          : playlist.defaultDurationSec
+      scheduleNext(delay * 1000)
+    }
+    return
+  }
+
+  const policy = resolveItemAdvancePolicy(item, playlist.defaultDurationSec)
+  if (policy.type === 'timer') scheduleNext(policy.delayMs)
+}
+
+const onVideoEnded = (event: Event) => {
+  if (isCurrentMedia(event) && !currentItemHeldForever.value)
+    moveToNextItem(false)
+}
+
+const onMediaError = (event: Event) => {
+  if (isCurrentMedia(event)) failAttempt('error')
 }
 
 const applyConfig = (next: PlayerConfig) => {
@@ -399,8 +404,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  clearPlaybackTimer()
-  clearWebTimer()
+  clearTimers()
   removeConfigListener?.()
   removeDisplayListener?.()
   if (heartbeatTimer) {
